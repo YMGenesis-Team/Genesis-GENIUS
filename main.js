@@ -182,7 +182,7 @@
         Accept: "application/json"
       }
     });
-    if (res.status === 401 || res.status === 403) {
+    if (res.status === 401) {
       accessToken = "";
       currentUser = null;
       await genesis.storage.remove(STORAGE_TOKEN_KEY);
@@ -418,7 +418,7 @@
     );
   }
 
-  // Надёжный поиск артиста: объединяет search/multi и авторизованный api.genius.com/search,
+  // Надёжный поиск артиста через авторизованный api.genius.com/search,
   // исключая служебные аккаунты Genius вроде "Genius Russian Translations".
   async function resolveArtistId(name) {
     var trimmed = String(name || "").trim();
@@ -438,20 +438,6 @@
         score: scoreArtist(trimmed, cname, Boolean(a.is_verified))
       });
     }
-
-    try {
-      var s = await publicJsonGet(
-        "https://genius.com/api/search/multi?q=" + encodeURIComponent(trimmed)
-      );
-      var sections = (s && s.response && s.response.sections) || [];
-      sections.forEach(function (sec) {
-        (sec.hits || []).forEach(function (hit) {
-          if (sec.type === "artist" || (sec.type === "top_hit" && hit.type === "artist")) {
-            addCandidate(hit.result);
-          }
-        });
-      });
-    } catch (_) {}
 
     try {
       var data = await apiGet("/search", { q: trimmed });
@@ -476,45 +462,30 @@
   async function resolveAlbumId(title, artist) {
     var q = ((artist || "") + " " + (title || "")).trim();
     if (!q) return null;
-    var candidates = [];
-    try {
-      var sa = await publicJsonGet(
-        "https://genius.com/api/search/multi?q=" + encodeURIComponent(q)
-      );
-      var secs = (sa && sa.response && sa.response.sections) || [];
-      secs.forEach(function (sec) {
-        (sec.hits || []).forEach(function (hit) {
-          if (sec.type === "album" || (sec.type === "top_hit" && hit.type === "album")) {
-            var r = hit.result;
-            if (r && r.id) {
-              candidates.push({
-                id: r.id,
-                score: scoreMatch(
-                  title,
-                  artist,
-                  r.name || "",
-                  (r.artist && r.artist.name) || ""
-                )
-              });
-            }
-          }
-        });
-      });
-    } catch (_) {}
 
-    if (candidates.length > 0) {
-      candidates.sort(function (a, b) { return b.score - a.score; });
-      return candidates[0].id;
-    }
-
-    // Fallback: находим трек через авторизованный /search и берём его song.album.id
+    // Находим треки через авторизованный /search, проверяем до 3 лучших на song.album
     try {
       var songs = await searchSongs(q);
-      if (songs.length > 0) {
-        var sd = await apiGet("/songs/" + songs[0].id, { text_format: "plain" });
-        var album = sd && sd.response && sd.response.song && sd.response.song.album;
-        if (album && album.id) return album.id;
+      var top = songs.slice(0, 3);
+      var best = null;
+      for (var i = 0; i < top.length; i++) {
+        try {
+          var sd = await apiGet("/songs/" + top[i].id, { text_format: "plain" });
+          var song = sd && sd.response && sd.response.song;
+          var album = song && song.album;
+          if (!album || !album.id) continue;
+          var sc = scoreMatch(
+            title,
+            artist,
+            album.name || "",
+            (album.artist && album.artist.name) || (song.primary_artist && song.primary_artist.name) || ""
+          );
+          if (!best || sc > best.score) {
+            best = { id: album.id, album: album, score: sc };
+          }
+        } catch (_) {}
       }
+      if (best) return { id: best.id, album: best.album };
     } catch (_) {}
 
     return null;
@@ -536,6 +507,80 @@
     } catch (_) {
       return null;
     }
+  }
+
+  function stripLrcTimestamps(synced) {
+    return String(synced || "")
+      .split(/\r?\n/)
+      .map(function (line) {
+        return line.replace(/^\s*\[\d{1,2}:\d{2}(?:[.,]\d{1,3})?\]\s*/g, "").trim();
+      })
+      .join("\n")
+      .trim();
+  }
+
+  async function fetchFallbackLyrics(track, title, artist) {
+    // 1. Встроенный источник текстов приложения (Яндекс Музыка / LRCLIB / провайдеры)
+    if (track && track.id && track.id !== "idle" && genesis.lyrics && genesis.lyrics.get) {
+      try {
+        var durSec =
+          typeof track.durationSec === "number" && track.durationSec > 0
+            ? track.durationSec
+            : typeof track.durationMs === "number" && track.durationMs > 0
+              ? track.durationMs / 1000
+              : undefined;
+        var res = await genesis.lyrics.get({
+          trackId: track.id,
+          title: track.title || title || undefined,
+          artist: track.artist || artist || undefined,
+          album: track.album || undefined,
+          durationSec: durSec
+        });
+        if (res) {
+          var txt = "";
+          if (typeof res.plainText === "string" && res.plainText.trim()) {
+            txt = res.plainText.trim();
+          } else if (typeof res.plain === "string" && res.plain.trim()) {
+            txt = res.plain.trim();
+          } else if (Array.isArray(res.lines) && res.lines.length > 0) {
+            txt = res.lines
+              .map(function (l) { return (l && l.text) || ""; })
+              .join("\n")
+              .trim();
+          }
+          if (txt) return txt;
+        }
+      } catch (_) {}
+    }
+
+    // 2. Прямой fallback к lrclib.net
+    var t = String(title || (track && track.title) || "").trim();
+    var a = String(artist || (track && track.artist) || "").trim();
+    if (t && a) {
+      try {
+        var lrcUrl =
+          "https://lrclib.net/api/get?artist_name=" +
+          encodeURIComponent(a) +
+          "&track_name=" +
+          encodeURIComponent(t);
+        var lrcRes = await queuedFetch(lrcUrl, {
+          method: "GET",
+          headers: { Accept: "application/json" }
+        });
+        if (lrcRes.ok) {
+          var data = JSON.parse(lrcRes.body);
+          if (data && typeof data.plainLyrics === "string" && data.plainLyrics.trim()) {
+            return data.plainLyrics.trim();
+          }
+          if (data && typeof data.syncedLyrics === "string" && data.syncedLyrics.trim()) {
+            var stripped = stripLrcTimestamps(data.syncedLyrics);
+            if (stripped) return stripped;
+          }
+        }
+      } catch (_) {}
+    }
+
+    return null;
   }
 
   async function fetchReferents(songId) {
@@ -601,7 +646,7 @@
     return null;
   }
 
-  async function fetchSongDetails(songId, includeLyrics) {
+  async function fetchSongDetails(songId, includeLyrics, track) {
     var cacheKey = songId + ":" + (includeLyrics ? "1" : "0");
     if (songCache[cacheKey]) return songCache[cacheKey];
     if (inflightSongs[cacheKey]) return inflightSongs[cacheKey];
@@ -611,8 +656,15 @@
       var s = data && data.response && data.response.song;
       if (!s) throw new Error("Song not found");
 
+      var artistName = s.artist_names || (s.primary_artist && s.primary_artist.name) || "";
       var referents = await fetchReferents(s.id);
-      var lyricsText = includeLyrics ? await fetchLyricsHtml(s.url) : null;
+      var lyricsText = null;
+      if (includeLyrics) {
+        lyricsText = await fetchLyricsHtml(s.url);
+        if (!lyricsText) {
+          lyricsText = await fetchFallbackLyrics(track, s.title, artistName);
+        }
+      }
 
       var ruSong = null;
       var ruCandidate = findRussianTranslationSong(s);
@@ -638,7 +690,7 @@
       var result = {
         id: s.id,
         title: s.title || "",
-        artist: s.artist_names || (s.primary_artist && s.primary_artist.name) || "",
+        artist: artistName,
         artistId: (s.primary_artist && s.primary_artist.id) || null,
         url: s.url || "",
         coverUrl: s.song_art_image_url || s.song_art_image_thumbnail_url || null,
@@ -672,8 +724,10 @@
         annotations: referents,
         ru: ruSong
       };
-      songCache[cacheKey] = result;
-      if (includeLyrics) songCache[songId + ":0"] = result;
+      if (!includeLyrics || lyricsText) {
+        songCache[cacheKey] = result;
+      }
+      if (includeLyrics && lyricsText) songCache[songId + ":0"] = result;
       return result;
     })().finally(function () {
       delete inflightSongs[cacheKey];
@@ -721,51 +775,112 @@
     return result;
   }
 
-  async function fetchAlbumDetails(albumId) {
+  async function fetchAlbumDetails(albumId, fallbackHint) {
     if (albumCache[albumId]) return albumCache[albumId];
-    var data = await publicJsonGet(
-      "https://genius.com/api/albums/" + albumId + "?text_format=plain,dom"
-    );
-    var al = data && data.response && data.response.album;
-    if (!al) throw new Error("Album not found");
-    var tracks = [];
+    var al = null;
     try {
-      var tdata = await publicJsonGet(
-        "https://genius.com/api/albums/" + albumId + "/tracks?per_page=50"
-      );
-      tracks = ((tdata && tdata.response && tdata.response.tracks) || [])
-        .filter(function (t) { return t && t.song; })
-        .map(function (t) {
-          return {
-            number: t.number || null,
-            id: t.song.id,
-            title: t.song.title || "",
-            artist:
-              t.song.artist_names ||
-              (t.song.primary_artist && t.song.primary_artist.name) ||
-              (al.artist && al.artist.name) ||
-              "",
-            pageviews: (t.song.stats && t.song.stats.pageviews) || null,
-            url: t.song.url || ""
-          };
-        });
+      var data = await apiGet("/albums/" + albumId, { text_format: "plain,dom" });
+      al = data && data.response && data.response.album;
     } catch (_) {}
-    var result = {
-      id: al.id,
-      name: al.name || "",
-      artist: (al.artist && al.artist.name) || "",
-      artistId: (al.artist && al.artist.id) || null,
-      releaseDate: al.release_date_for_display || al.release_date || null,
-      coverUrl: al.cover_art_url || null,
-      url: al.url || "",
-      description:
-        getPlainDescription(al.description) ||
-        getPlainDescription(al.description_preview),
-      songPageviews: al.song_pageviews || null,
-      tracks: tracks
-    };
-    albumCache[albumId] = result;
-    return result;
+
+    var tracks = [];
+    if (al) {
+      try {
+        var tdata = await apiGet("/albums/" + albumId + "/tracks", { per_page: 50 });
+        tracks = ((tdata && tdata.response && tdata.response.tracks) || [])
+          .filter(function (t) { return t && t.song; })
+          .map(function (t) {
+            return {
+              number: t.number || null,
+              id: t.song.id,
+              title: t.song.title || "",
+              artist:
+                t.song.artist_names ||
+                (t.song.primary_artist && t.song.primary_artist.name) ||
+                (al.artist && al.artist.name) ||
+                "",
+              pageviews: (t.song.stats && t.song.stats.pageviews) || null,
+              url: t.song.url || ""
+            };
+          });
+      } catch (_) {}
+      var result = {
+        id: al.id,
+        name: al.name || "",
+        artist: (al.artist && al.artist.name) || "",
+        artistId: (al.artist && al.artist.id) || null,
+        releaseDate: al.release_date_for_display || al.release_date || null,
+        coverUrl: al.cover_art_url || null,
+        url: al.url || "",
+        description:
+          getPlainDescription(al.description) ||
+          getPlainDescription(al.description_preview),
+        songPageviews: al.song_pageviews || null,
+        tracks: tracks
+      };
+      albumCache[albumId] = result;
+      return result;
+    }
+
+    // Fallback: собираем карточку альбома из song.album + треки через apiGet("/search")
+    if (fallbackHint) {
+      var hintArtist = (fallbackHint.artist && fallbackHint.artist.name) || "";
+      var hintArtistId = (fallbackHint.artist && fallbackHint.artist.id) || null;
+      var hintName = fallbackHint.name || "";
+      try {
+        var fq = (hintArtist + " " + hintName).trim();
+        if (fq) {
+          var sRes = await apiGet("/search", { q: fq });
+          var hits = (sRes && sRes.response && sRes.response.hits) || [];
+          hits.forEach(function (h) {
+            var s = h && h.result;
+            if (!s || !s.id) return;
+            tracks.push({
+              number: null,
+              id: s.id,
+              title: s.title || "",
+              artist: s.artist_names || (s.primary_artist && s.primary_artist.name) || hintArtist,
+              pageviews: (s.stats && s.stats.pageviews) || null,
+              url: s.url || ""
+            });
+          });
+        }
+      } catch (_) {}
+      if (tracks.length === 0 && hintArtistId) {
+        try {
+          var aSongs = await apiGet("/artists/" + hintArtistId + "/songs", {
+            sort: "popularity",
+            per_page: 20
+          });
+          ((aSongs && aSongs.response && aSongs.response.songs) || []).forEach(function (s) {
+            tracks.push({
+              number: null,
+              id: s.id,
+              title: s.title || "",
+              artist: s.artist_names || (s.primary_artist && s.primary_artist.name) || hintArtist,
+              pageviews: (s.stats && s.stats.pageviews) || null,
+              url: s.url || ""
+            });
+          });
+        } catch (_) {}
+      }
+      var fallbackResult = {
+        id: fallbackHint.id || albumId,
+        name: hintName,
+        artist: hintArtist,
+        artistId: hintArtistId,
+        releaseDate: fallbackHint.release_date_for_display || fallbackHint.release_date || null,
+        coverUrl: fallbackHint.cover_art_url || null,
+        url: fallbackHint.url || "",
+        description: getPlainDescription(fallbackHint.description_preview),
+        songPageviews: null,
+        tracks: tracks
+      };
+      albumCache[albumId] = fallbackResult;
+      return fallbackResult;
+    }
+
+    throw new Error("Альбом не найден или недоступен через Genius API");
   }
 
   async function resolveTrackSongId(title, artist) {
@@ -888,37 +1003,50 @@
       } else if (msg.type === "manual_search" && msg.query) {
         try {
           var hits = [];
-          try {
-            var sm = await publicJsonGet(
-              "https://genius.com/api/search/multi?q=" + encodeURIComponent(msg.query)
-            );
-            ((sm && sm.response && sm.response.sections) || []).forEach(function (sec) {
-              (sec.hits || []).forEach(function (h) {
-                var r = h && h.result;
-                if (!r || !r.id) return;
-                var kind = sec.type === "top_hit" ? h.type : sec.type;
-                if (kind === "song" || kind === "artist" || kind === "album") {
+          var seenKeys = {};
+          if (accessToken) {
+            var sdata = await apiGet("/search", { q: msg.query });
+            var rawHits = (sdata && sdata.response && sdata.response.hits) || [];
+            rawHits.forEach(function (h) {
+              var r = h && h.result;
+              if (!r || !r.id) return;
+              var skey = "track:" + r.id;
+              if (!seenKeys[skey]) {
+                seenKeys[skey] = true;
+                hits.push({
+                  id: r.id,
+                  kind: "track",
+                  title: r.title || "",
+                  subtitle: r.artist_names || (r.primary_artist && r.primary_artist.name) || "",
+                  imageUrl: r.song_art_image_thumbnail_url || r.header_image_thumbnail_url || null
+                });
+              }
+              if (r.primary_artist && r.primary_artist.id && !isGeniusMetaAccount(r.primary_artist.name)) {
+                var akey = "artist:" + r.primary_artist.id;
+                if (!seenKeys[akey]) {
+                  seenKeys[akey] = true;
                   hits.push({
-                    id: r.id,
-                    kind: kind === "song" ? "track" : kind,
-                    title: r.name || r.title || "",
-                    subtitle:
-                      kind === "artist"
-                        ? (r.iq ? r.iq + " IQ" : "")
-                        : (r.artist_names || (r.artist && r.artist.name) || (r.primary_artist && r.primary_artist.name) || ""),
-                    imageUrl:
-                      r.image_url ||
-                      r.cover_art_url ||
-                      r.song_art_image_thumbnail_url ||
-                      null
+                    id: r.primary_artist.id,
+                    kind: "artist",
+                    title: r.primary_artist.name || "",
+                    subtitle: "Исполнитель",
+                    imageUrl: r.primary_artist.image_url || null
                   });
                 }
-              });
-            });
-          } catch (_) {}
-          if (hits.length === 0 && accessToken) {
-            hits = (await searchSongs(msg.query)).map(function (s) {
-              return { id: s.id, kind: "track", title: s.title, subtitle: s.subtitle, imageUrl: s.imageUrl };
+              }
+              if (r.album && r.album.id) {
+                var alkey = "album:" + r.album.id;
+                if (!seenKeys[alkey]) {
+                  seenKeys[alkey] = true;
+                  hits.push({
+                    id: r.album.id,
+                    kind: "album",
+                    title: r.album.name || "",
+                    subtitle: (r.album.artist && r.album.artist.name) || (r.primary_artist && r.primary_artist.name) || "Альбом",
+                    imageUrl: r.album.cover_art_url || null
+                  });
+                }
+              }
             });
           }
           genesis.messaging.send({
@@ -934,7 +1062,7 @@
           var tr = msg.track;
           if (!tr || !tr.id || tr.id === "idle") {
             var st = await genesis.player.getState();
-            tr = st && st.currentTrack;
+            tr = st && (st.track || st.summary);
           }
           if (!tr || !tr.id || tr.id === "idle") {
             genesis.messaging.send({
@@ -951,7 +1079,7 @@
           if (!songId) {
             throw new Error("Трек не найден на Genius");
           }
-          var details = await fetchSongDetails(songId, true);
+          var details = await fetchSongDetails(songId, true, tr);
           await saveBinding(tr.id, details);
           genesis.messaging.send({
             type: "lyrics_loaded",
@@ -975,13 +1103,21 @@
             if (!aid) throw new Error("Исполнитель не найден на Genius");
             result = await fetchArtistDetails(aid);
           } else if (msg.kind === "album") {
-            var alid = msg.geniusId || (await resolveAlbumId(msg.title || "", msg.artist || ""));
+            var albumHint = null;
+            var alid = msg.geniusId || null;
+            if (!alid) {
+              var resolved = await resolveAlbumId(msg.title || "", msg.artist || "");
+              if (resolved) {
+                alid = resolved.id;
+                albumHint = resolved.album;
+              }
+            }
             if (!alid) throw new Error("Альбом не найден на Genius");
-            result = await fetchAlbumDetails(alid);
+            result = await fetchAlbumDetails(alid, albumHint);
           } else {
             var sid = msg.geniusId || (await resolveTrackSongId(msg.title, msg.artist));
             if (!sid) throw new Error("Трек не найден на Genius");
-            result = await fetchSongDetails(sid, false);
+            result = await fetchSongDetails(sid, false, null);
             if (msg.trackId) await saveBinding(msg.trackId, result);
           }
           genesis.messaging.send({

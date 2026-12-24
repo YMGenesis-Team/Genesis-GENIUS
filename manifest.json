@@ -1,7 +1,7 @@
 {
   "id": "genius",
   "name": "Genius",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "apiVersion": 1,
   "platform": "both",
   "main": "main.js",
@@ -16,9 +16,10 @@
     "network",
     "storage",
     "system.openUrl",
-    "player.read"
+    "player.read",
+    "lyrics.read"
   ],
-  "networkDomains": ["*.genius.com", "genius.com", "*.rapgenius.com"],
+  "networkDomains": ["*.genius.com", "genius.com", "*.rapgenius.com", "lrclib.net"],
   "styles": [],
   "settingsSchema": [
     {

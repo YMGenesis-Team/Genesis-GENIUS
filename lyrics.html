@@ -58,15 +58,41 @@
     }
     .line.empty { height: 8px; }
     .line.annotated {
-      background: var(--surface, rgba(255,255,255,0.06));
-      border: 1px solid var(--border, rgba(255,255,255,0.1));
-      margin: 2px 0;
+      background: transparent;
+      border: none;
+      margin: 0;
       cursor: pointer;
+    }
+    .ann-block {
+      border-left: 2px solid var(--accent, #f4f4f5);
+      background: rgba(var(--accent-rgb, 244, 244, 245), 0.08);
+      border-radius: 0 10px 10px 0;
+      padding: 4px 8px 4px 6px;
+      margin: 3px 0;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .ann-block:hover {
+      background: rgba(var(--accent-rgb, 244, 244, 245), 0.15);
+    }
+    .ann-block-row {
       display: flex;
       align-items: flex-start;
       gap: 6px;
     }
-    .line.annotated:hover { background: var(--surface-2, rgba(255,255,255,0.12)); }
+    .ann-block-lines { flex: 1; min-width: 0; }
+    .ann-hl {
+      background: rgba(var(--accent-rgb, 244, 244, 245), 0.22);
+      border-radius: 4px;
+      padding: 0 2px;
+    }
+    .ann-quote {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent, #f4f4f5);
+      margin-bottom: 4px;
+      opacity: 0.9;
+    }
     .badge {
       flex-shrink: 0;
       font-size: 10px;
@@ -145,28 +171,87 @@
           .trim();
       }
 
+      function normWords(s) {
+        return norm(s)
+          .split(" ")
+          .filter(function (w) { return w.length >= 3; });
+      }
+
+      function wordOverlap(fragWords, lineWords) {
+        if (!fragWords.length || !lineWords.length) return 0;
+        var set = {};
+        lineWords.forEach(function (w) { set[w] = true; });
+        var hits = 0;
+        fragWords.forEach(function (w) { if (set[w]) hits++; });
+        return hits / fragWords.length;
+      }
+
       function mapAnnotations(lines, annotations) {
         var map = {};
-        if (!lines.length || !annotations.length) return map;
+        var matchedIds = {};
+        if (!lines.length || !annotations.length) return { map: map, unmatched: annotations || [] };
         var normLines = lines.map(norm);
+        var lineWords = normLines.map(normWords);
+
         annotations.forEach(function (ann) {
           var frags = String(ann.fragment || "")
             .split(/\r?\n/)
             .map(norm)
             .filter(function (f) { return f.length >= 3; });
+          var fragWordsList = frags.map(normWords);
+          var matched = false;
           for (var i = 0; i < normLines.length; i++) {
             var ln = normLines[i];
             if (ln.length < 3) continue;
             var hit = frags.some(function (f) {
               return ln === f || (f.length >= 6 && ln.indexOf(f) >= 0) || (ln.length >= 6 && f.indexOf(ln) >= 0);
             });
+            if (!hit) {
+              hit = fragWordsList.some(function (fw) {
+                return fw.length >= 2 && wordOverlap(fw, lineWords[i]) >= 0.65;
+              });
+            }
             if (hit) {
+              matched = true;
+              matchedIds[ann.id] = true;
               if (!map[i]) map[i] = [];
               if (!map[i].some(function (x) { return x.id === ann.id; })) map[i].push(ann);
             }
           }
+          if (!matched) matchedIds[ann.id] = false;
         });
-        return map;
+
+        var unmatched = annotations.filter(function (a) { return !matchedIds[a.id]; });
+        return { map: map, unmatched: unmatched };
+      }
+
+      function highlightLine(line, anns) {
+        if (!anns || !anns.length) return esc(line);
+        var raw = String(line || "");
+        var lower = raw.toLowerCase();
+        for (var i = 0; i < anns.length; i++) {
+          var parts = String(anns[i].fragment || "").split(/\r?\n/);
+          for (var j = 0; j < parts.length; j++) {
+            var p = parts[j].trim();
+            if (p.length >= 4 && p.length < raw.length) {
+              var pos = lower.indexOf(p.toLowerCase());
+              if (pos >= 0) {
+                return (
+                  esc(raw.slice(0, pos)) +
+                  '<span class="ann-hl">' +
+                  esc(raw.slice(pos, pos + p.length)) +
+                  '</span>' +
+                  esc(raw.slice(pos + p.length))
+                );
+              }
+            }
+          }
+        }
+        return esc(raw);
+      }
+
+      function blockKey(list) {
+        return list.map(function (a) { return a.id; }).sort().join(",");
       }
 
       function send(msg) {
@@ -225,7 +310,9 @@
           ? songData.ru.annotations
           : (songData.annotations || []);
         var lines = text ? text.split(/\r?\n/) : [];
-        var annMap = mapAnnotations(lines, anns);
+        var mapped = mapAnnotations(lines, anns);
+        var annMap = mapped.map;
+        var unmatched = mapped.unmatched;
 
         var html = '<div class="bar">';
         if (hasRu) {
@@ -242,32 +329,61 @@
         if (!lines.length) {
           html += '<div class="center muted card">Текст недоступен — откройте страницу трека на Genius.</div>';
         } else {
-          lines.forEach(function (ln, idx) {
+          var idx = 0;
+          while (idx < lines.length) {
+            var ln = lines[idx];
             if (!ln.trim()) {
               html += '<div class="line empty"></div>';
-              return;
+              idx++;
+              continue;
             }
             var list = annMap[idx];
             if (list && list.length) {
+              var key = blockKey(list);
+              var start = idx;
+              var blockLines = [];
+              while (idx < lines.length && lines[idx].trim() && annMap[idx] && blockKey(annMap[idx]) === key) {
+                blockLines.push(lines[idx]);
+                idx++;
+              }
               var verified = list.some(function (a) { return a.verified; });
-              html += '<div class="line annotated" data-idx="' + idx + '">' +
-                '<span style="flex:1">' + esc(ln) + '</span>' +
-                '<span class="badge">' + (verified ? '✓' : list.length) + '</span>' +
-                '</div>';
-              if (expandedIdx === idx) {
+              html += '<div class="ann-block" data-idx="' + start + '">';
+              html += '<div class="ann-block-row"><div class="ann-block-lines">';
+              blockLines.forEach(function (bl) {
+                html += '<div class="line annotated">' + highlightLine(bl, list) + '</div>';
+              });
+              html += '</div><span class="badge">' + (verified ? '✓' : list.length) + '</span></div>';
+              html += '</div>';
+              if (expandedIdx === start) {
                 list.forEach(function (a) {
                   html += '<div class="ann-box">' +
+                    (a.fragment ? '<div class="ann-quote">«' + esc(String(a.fragment).replace(/\r?\n/g, " / ")) + '»</div>' : '') +
                     '<div style="white-space:pre-wrap;">' + esc(a.body) + '</div>' +
                     '<div class="ann-meta">' +
                     '<span>' + (a.verified ? 'Проверено исполнителем · ' : '') + (a.votesTotal >= 0 ? '+' : '') + a.votesTotal + '</span>' +
-                    (a.url ? '<button class="link" data-url="' + esc(a.url) + '">Открыть ↗</button>' : '') +
+                    (a.url ? '<button class="link" data-url="' + esc(a.url) + '">Открыть на Genius ↗</button>' : '') +
                     '</div></div>';
                 });
               }
             } else {
               html += '<div class="line">' + esc(ln) + '</div>';
+              idx++;
             }
+          }
+        }
+
+        if (unmatched && unmatched.length) {
+          html += '<div class="card"><div class="label">Остальные аннотации (' + unmatched.length + ')</div>';
+          unmatched.slice(0, 12).forEach(function (a) {
+            html += '<div class="ann-box" style="margin:6px 0;">' +
+              (a.fragment ? '<div class="ann-quote">«' + esc(String(a.fragment).replace(/\r?\n/g, " / ")) + '»</div>' : '') +
+              '<div style="white-space:pre-wrap;">' + esc(a.body) + '</div>' +
+              '<div class="ann-meta">' +
+              '<span>' + (a.verified ? 'Проверено исполнителем · ' : '') + (a.votesTotal >= 0 ? '+' : '') + a.votesTotal + '</span>' +
+              (a.url ? '<button class="link" data-url="' + esc(a.url) + '">Открыть на Genius ↗</button>' : '') +
+              '</div></div>';
           });
+          html += '</div>';
         }
 
         if (songData.relationships && songData.relationships.length) {
