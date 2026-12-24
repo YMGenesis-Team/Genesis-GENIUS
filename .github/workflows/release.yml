@@ -1,0 +1,27 @@
+name: Release Genius Addon
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package .gaddon
+        run: |
+          mkdir -p dist
+          zip -r dist/genius.gaddon manifest.json main.js modal.html icon.svg
+          sha256sum dist/genius.gaddon | awk '{print $1}' > dist/genius.gaddon.sha256
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/genius.gaddon
+            dist/genius.gaddon.sha256

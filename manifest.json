@@ -1,0 +1,63 @@
+{
+  "id": "genius",
+  "name": "Genius",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "platform": "both",
+  "main": "main.js",
+  "icon": "icon.svg",
+  "description": "Официальная интеграция Genius: тексты песен, аннотации, информация об исполнителях, альбомах и треках с авторизацией через Genius OAuth.",
+  "author": "YMGenesis Team",
+  "homepage": "https://github.com/YMGenesis-Team/Genesis-GENIUS",
+  "minAppVersion": "1.20.1",
+  "permissions": [
+    "lyrics.provider",
+    "ui.slots",
+    "network",
+    "storage",
+    "system.openUrl",
+    "player.read"
+  ],
+  "networkDomains": ["api.genius.com", "genius.com"],
+  "styles": [],
+  "settingsSchema": [
+    {
+      "key": "authSection",
+      "type": "section",
+      "label": "Аккаунт Genius"
+    },
+    {
+      "key": "loginBtn",
+      "type": "button",
+      "label": "Привязка аккаунта",
+      "description": "Для работы с Genius API требуется подтвердить вход в своём аккаунте Genius.",
+      "buttonLabel": "Войти через Genius"
+    },
+    {
+      "key": "logoutBtn",
+      "type": "button",
+      "label": "Отвязать аккаунт",
+      "description": "Удалит сохранённый токен авторизации Genius с этого устройства.",
+      "buttonLabel": "Выйти"
+    },
+    {
+      "key": "displaySection",
+      "type": "section",
+      "label": "Отображение"
+    },
+    {
+      "key": "showTrackBadges",
+      "type": "toggle",
+      "label": "Показывать метку Genius на треках",
+      "description": "Отмечает треки, для которых загружены данные или текст с Genius.",
+      "default": true
+    },
+    {
+      "key": "includeAnnotations",
+      "type": "toggle",
+      "label": "Загружать аннотации к тексту",
+      "description": "Подсвечивает строки с аннотациями и Verified Artist комментариями.",
+      "default": true
+    }
+  ]
+}

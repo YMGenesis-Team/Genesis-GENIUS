@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: transparent;
+      color: var(--fg, #f4f4f5);
+      padding: 16px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--border, rgba(255,255,255,0.12));
+      background: var(--surface, rgba(255,255,255,0.06));
+      color: var(--fg, #f4f4f5);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--surface-2, rgba(255,255,255,0.12)); }
+    .btn-primary {
+      background: var(--accent, #f4f4f5);
+      color: var(--accent-fg, #0a0a0c);
+      border-color: transparent;
+    }
+    .btn-primary:hover { opacity: 0.9; }
+    .spacer { flex: 1; }
+    .card {
+      border: 1px solid var(--border, rgba(255,255,255,0.1));
+      background: var(--surface, rgba(255,255,255,0.04));
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .hero { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 14px; }
+    .cover {
+      width: 84px;
+      height: 84px;
+      border-radius: 12px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: var(--surface-2, rgba(255,255,255,0.08));
+    }
+    .cover.round { border-radius: 999px; }
+    .title { font-size: 18px; font-weight: 700; margin-bottom: 4px; }
+    .sub { font-size: 12px; color: var(--muted, rgba(255,255,255,0.65)); }
+    .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .pill {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface-2, rgba(255,255,255,0.08));
+      color: var(--muted, rgba(255,255,255,0.75));
+      border: 1px solid var(--border, rgba(255,255,255,0.08));
+    }
+    .label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted, rgba(255,255,255,0.55));
+      margin-bottom: 6px;
+    }
+    .desc { white-space: pre-wrap; color: var(--fg, #f4f4f5); opacity: 0.9; }
+    .list-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .list-item:hover { background: var(--surface-2, rgba(255,255,255,0.08)); }
+    .center {
+      text-align: center;
+      padding: 36px 20px;
+    }
+    .muted { color: var(--muted, rgba(255,255,255,0.6)); }
+    .link { color: var(--accent, #f4f4f5); cursor: pointer; text-decoration: none; }
+    .link:hover { text-decoration: underline; }
+    .ann {
+      border-left: 2px solid var(--accent, #f4f4f5);
+      padding-left: 10px;
+      margin-bottom: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    /* global genesis */
+    (function () {
+      var root = document.getElementById("root");
+      var meta = (window.__GENESIS_META__ && window.__GENESIS_META__.data) || {};
+      var reqId = 0;
+
+      function esc(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function fmtNum(n) {
+        if (n == null) return "";
+        if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+        return String(n);
+      }
+
+      function send(msg) {
+        genesis.messaging.broadcast(msg);
+      }
+
+      function renderAuth() {
+        root.innerHTML =
+          '<div class="center card">' +
+          '<div class="title" style="margin-bottom:8px;">Войдите через Genius</div>' +
+          '<p class="muted" style="margin-bottom:16px;">Для получения текстов, аннотаций и информации через Genius API необходимо подтвердить привязку аккаунта Genius.</p>' +
+          '<button id="btn-login" class="btn btn-primary">Войти через Genius</button>' +
+          '</div>';
+        document.getElementById("btn-login").onclick = function () {
+          send({ type: "oauth_start" });
+        };
+      }
+
+      function renderLoading() {
+        root.innerHTML = '<div class="center muted">Загружаем данные с Genius...</div>';
+      }
+
+      function renderError(err) {
+        if (String(err).indexOf("AUTH_REQUIRED") >= 0) {
+          renderAuth();
+          return;
+        }
+        root.innerHTML =
+          '<div class="center card">' +
+          '<div class="title" style="font-size:15px;margin-bottom:6px;">Не удалось загрузить данные</div>' +
+          '<div class="muted">' + esc(err) + '</div>' +
+          '</div>';
+      }
+
+      function load(target) {
+        reqId++;
+        renderLoading();
+        send({
+          type: "load_entity",
+          requestId: reqId,
+          kind: target.kind,
+          name: target.name,
+          title: target.title,
+          artist: target.artist,
+          trackId: target.trackId,
+          geniusId: target.geniusId
+        });
+      }
+
+      function renderArtist(a) {
+        var html = '<div class="toolbar">' +
+          '<button id="btn-logout" class="btn">Отвязать аккаунт</button>' +
+          '<span class="spacer"></span>' +
+          (a.url ? '<button id="btn-open" class="btn btn-primary">Открыть на Genius ↗</button>' : '') +
+          '</div>';
+        html += '<div class="hero">' +
+          (a.imageUrl ? '<img class="cover round" src="' + esc(a.imageUrl) + '" alt="" />' : '') +
+          '<div>' +
+          '<div class="title">' + esc(a.name) + (a.isVerified ? ' ✓' : '') + '</div>' +
+          (a.alternateNames && a.alternateNames.length ? '<div class="sub">AKA: ' + esc(a.alternateNames.join(", ")) + '</div>' : '') +
+          '<div class="pills">' +
+          (a.iq != null ? '<span class="pill">' + fmtNum(a.iq) + ' IQ</span>' : '') +
+          (a.followersCount ? '<span class="pill">' + fmtNum(a.followersCount) + ' подписчиков</span>' : '') +
+          '</div></div></div>';
+        if (a.description) {
+          html += '<div class="card"><div class="label">Описание</div><div class="desc">' + esc(a.description) + '</div></div>';
+        }
+        if (a.topSongs && a.topSongs.length) {
+          html += '<div class="card"><div class="label">Популярные треки</div>';
+          a.topSongs.forEach(function (s, idx) {
+            html += '<div class="list-item" data-song="' + idx + '"><span>' + esc(s.title) + '</span><span class="muted">' + fmtNum(s.pageviews) + '</span></div>';
+          });
+          html += '</div>';
+        }
+        root.innerHTML = html;
+        if (a.url) document.getElementById("btn-open").onclick = function () { send({ type: "open_url", url: a.url }); };
+        document.getElementById("btn-logout").onclick = function () { send({ type: "oauth_logout" }); };
+        root.querySelectorAll("[data-song]").forEach(function (el) {
+          el.onclick = function () {
+            var s = a.topSongs[Number(el.getAttribute("data-song"))];
+            load({ kind: "track", title: s.title, artist: a.name, geniusId: s.id });
+          };
+        });
+      }
+
+      function renderAlbum(al) {
+        var html = '<div class="toolbar">' +
+          '<span class="spacer"></span>' +
+          (al.url ? '<button id="btn-open" class="btn btn-primary">Открыть на Genius ↗</button>' : '') +
+          '</div>';
+        html += '<div class="hero">' +
+          (al.coverUrl ? '<img class="cover" src="' + esc(al.coverUrl) + '" alt="" />' : '') +
+          '<div>' +
+          '<div class="title">' + esc(al.name) + '</div>' +
+          '<div class="sub"><span id="btn-artist" class="link">' + esc(al.artist) + '</span></div>' +
+          '<div class="pills">' +
+          (al.releaseDate ? '<span class="pill">' + esc(al.releaseDate) + '</span>' : '') +
+          (al.songPageviews ? '<span class="pill">' + fmtNum(al.songPageviews) + ' просм.</span>' : '') +
+          '</div></div></div>';
+        if (al.description) {
+          html += '<div class="card"><div class="label">Описание</div><div class="desc">' + esc(al.description) + '</div></div>';
+        }
+        if (al.tracks && al.tracks.length) {
+          html += '<div class="card"><div class="label">Треклист</div>';
+          al.tracks.forEach(function (tr, idx) {
+            html += '<div class="list-item" data-tr="' + idx + '"><span>' + esc((tr.number ? tr.number + ". " : "") + tr.title) + '</span><span class="muted">' + fmtNum(tr.pageviews) + '</span></div>';
+          });
+          html += '</div>';
+        }
+        root.innerHTML = html;
+        if (al.url) document.getElementById("btn-open").onclick = function () { send({ type: "open_url", url: al.url }); };
+        if (al.artistId) document.getElementById("btn-artist").onclick = function () { load({ kind: "artist", name: al.artist, geniusId: al.artistId }); };
+        root.querySelectorAll("[data-tr]").forEach(function (el) {
+          el.onclick = function () {
+            var tr = al.tracks[Number(el.getAttribute("data-tr"))];
+            load({ kind: "track", title: tr.title, artist: tr.artist, geniusId: tr.id });
+          };
+        });
+      }
+
+      function renderTrack(s) {
+        var html = '<div class="toolbar">' +
+          '<span class="spacer"></span>' +
+          (s.url ? '<button id="btn-open" class="btn btn-primary">Открыть на Genius ↗</button>' : '') +
+          '</div>';
+        html += '<div class="hero">' +
+          (s.coverUrl ? '<img class="cover" src="' + esc(s.coverUrl) + '" alt="" />' : '') +
+          '<div>' +
+          '<div class="title">' + esc(s.title) + '</div>' +
+          '<div class="sub"><span id="btn-artist" class="link">' + esc(s.artist) + '</span>' +
+          (s.albumName ? ' · <span id="btn-album" class="link">' + esc(s.albumName) + '</span>' : '') + '</div>' +
+          '<div class="pills">' +
+          (s.releaseDate ? '<span class="pill">' + esc(s.releaseDate) + '</span>' : '') +
+          (s.pageviews ? '<span class="pill">' + fmtNum(s.pageviews) + ' просм.</span>' : '') +
+          (s.contributors ? '<span class="pill">' + s.contributors + ' авторов</span>' : '') +
+          '</div></div></div>';
+        if (s.description) {
+          html += '<div class="card"><div class="label">О треке</div><div class="desc">' + esc(s.description) + '</div></div>';
+        }
+        if ((s.producers && s.producers.length) || (s.writers && s.writers.length) || s.recordingLocation) {
+          html += '<div class="card"><div class="label">Кредиты</div>';
+          if (s.producers && s.producers.length) html += '<div><span class="muted">Продюсеры: </span>' + esc(s.producers.join(", ")) + '</div>';
+          if (s.writers && s.writers.length) html += '<div><span class="muted">Авторы текста: </span>' + esc(s.writers.join(", ")) + '</div>';
+          if (s.recordingLocation) html += '<div><span class="muted">Место записи: </span>' + esc(s.recordingLocation) + '</div>';
+          html += '</div>';
+        }
+        if (s.annotations && s.annotations.length) {
+          html += '<div class="card"><div class="label">Аннотации (' + s.annotations.length + ')</div>';
+          s.annotations.slice(0, 6).forEach(function (ann) {
+            html += '<div class="ann"><div style="font-weight:600;margin-bottom:4px;">' + esc(ann.fragment) + (ann.verified ? ' ✓' : '') + '</div><div class="muted">' + esc(ann.body) + '</div></div>';
+          });
+          html += '</div>';
+        }
+        root.innerHTML = html;
+        if (s.url) document.getElementById("btn-open").onclick = function () { send({ type: "open_url", url: s.url }); };
+        if (s.artistId) document.getElementById("btn-artist").onclick = function () { load({ kind: "artist", name: s.artist, geniusId: s.artistId }); };
+        if (s.albumId && document.getElementById("btn-album")) {
+          document.getElementById("btn-album").onclick = function () { load({ kind: "album", title: s.albumName, artist: s.artist, geniusId: s.albumId }); };
+        }
+      }
+
+      genesis.events.on("message", function (msg) {
+        if (!msg) return;
+        if (msg.type === "auth_state" && !msg.authenticated) {
+          renderAuth();
+        } else if (msg.type === "entity_error") {
+          renderError(msg.error);
+        } else if (msg.type === "entity_loaded") {
+          if (msg.kind === "artist") renderArtist(msg.data);
+          else if (msg.kind === "album") renderAlbum(msg.data);
+          else renderTrack(msg.data);
+        }
+      });
+
+      if (!meta.authenticated) {
+        renderAuth();
+      } else {
+        load(meta);
+      }
+    })();
+  </script>
+</body>
+</html>
