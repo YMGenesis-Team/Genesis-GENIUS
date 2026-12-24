@@ -14,10 +14,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Sign addon (Ed25519)
+        env:
+          ADDON_SIGNING_PRIVATE_KEY: ${{ secrets.ADDON_SIGNING_PRIVATE_KEY }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const pem = process.env.ADDON_SIGNING_PRIVATE_KEY;
+            if (!pem || !pem.trim()) {
+              throw new Error("ADDON_SIGNING_PRIVATE_KEY secret is missing");
+            }
+            const files = ["manifest.json", "main.js", "modal.html", "lyrics.html", "icon.svg"];
+            const entries = files.map((f) => {
+              const hash = crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
+              return [f, hash];
+            });
+            entries.sort((a, b) => Buffer.compare(Buffer.from(a[0], "utf8"), Buffer.from(b[0], "utf8")));
+            const payload = "GENESIS-ADDON-SIG-V1\n" + entries.map(([f, h]) => f + "\t" + h + "\n").join("");
+            const sig = crypto.sign(null, Buffer.from(payload, "utf8"), crypto.createPrivateKey(pem));
+            fs.writeFileSync("signature.ed25519", sig.toString("base64") + "\n");
+          '
       - name: Package .gaddon
         run: |
           mkdir -p dist
-          zip -r dist/genius.gaddon manifest.json main.js modal.html lyrics.html icon.svg
+          zip -r dist/genius.gaddon manifest.json main.js modal.html lyrics.html icon.svg signature.ed25519
           sha256sum dist/genius.gaddon | awk '{print $1}' > dist/genius.gaddon.sha256
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
