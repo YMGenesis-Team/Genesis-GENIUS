@@ -4,6 +4,8 @@
 
   var GENIUS_CLIENT_ID = "JwGyGxn-wy5lDL2lKKdZbcPzG32pxfoRr0QG9ONUh0CX-_NYj6JHW3jyBjDjPyzp";
   var GENIUS_REDIRECT_URI = "https://genesis.ikuza.space/auth/genius/callback";
+  var BROWSER_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
   var STORAGE_TOKEN_KEY = "genius_access_token";
   var STORAGE_USER_KEY = "genius_user";
@@ -118,25 +120,30 @@
 
   async function saveBinding(trackId, song) {
     if (!trackId || !song || !song.id) return;
-    trackBindings[trackId] = {
-      id: song.id,
-      url: song.url || "",
-      title: song.title || "",
-      artist: song.artist || "",
-      updatedAt: Date.now()
-    };
-    var keys = Object.keys(trackBindings);
-    if (keys.length > 300) {
-      keys
-        .sort(function (a, b) {
-          return (trackBindings[a].updatedAt || 0) - (trackBindings[b].updatedAt || 0);
-        })
-        .slice(0, keys.length - 300)
-        .forEach(function (k) {
-          delete trackBindings[k];
-        });
+    var existing = trackBindings[trackId];
+    var changed =
+      !existing || existing.id !== song.id || existing.title !== (song.title || "");
+    if (changed) {
+      trackBindings[trackId] = {
+        id: song.id,
+        url: song.url || "",
+        title: song.title || "",
+        artist: song.artist || "",
+        updatedAt: Date.now()
+      };
+      var keys = Object.keys(trackBindings);
+      if (keys.length > 300) {
+        keys
+          .sort(function (a, b) {
+            return (trackBindings[a].updatedAt || 0) - (trackBindings[b].updatedAt || 0);
+          })
+          .slice(0, keys.length - 300)
+          .forEach(function (k) {
+            delete trackBindings[k];
+          });
+      }
+      await genesis.storage.set(STORAGE_BINDINGS_KEY, trackBindings);
     }
-    await genesis.storage.set(STORAGE_BINDINGS_KEY, trackBindings);
 
     var showBadges = true;
     try {
@@ -191,7 +198,11 @@
   async function publicJsonGet(url) {
     var res = await queuedFetch(url, {
       method: "GET",
-      headers: { Accept: "application/json" }
+      headers: {
+        Accept: "application/json",
+        "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+        "User-Agent": BROWSER_UA
+      }
     });
     if (!res.ok) throw new Error("Genius HTTP " + res.status);
     return JSON.parse(res.body);
@@ -293,6 +304,10 @@
 
   function getPlainDescription(desc) {
     if (!desc) return "";
+    if (typeof desc === "string") {
+      var s = desc.trim();
+      return s && s !== "?" ? s : "";
+    }
     if (typeof desc.plain === "string" && desc.plain.trim() && desc.plain.trim() !== "?") {
       return desc.plain.trim();
     }
@@ -397,62 +412,59 @@
       });
   }
 
-  // Надёжный поиск артиста: сначала через авторизованный api.genius.com/search
-  // (primary_artist и featured_artists), затем fallback на genius.com/api/search/multi
+  function isGeniusMetaAccount(name) {
+    return /^genius\b|genius.*translation|spotify|apple music|various artists/i.test(
+      String(name || "").trim()
+    );
+  }
+
+  // Надёжный поиск артиста: объединяет search/multi и авторизованный api.genius.com/search,
+  // исключая служебные аккаунты Genius вроде "Genius Russian Translations".
   async function resolveArtistId(name) {
     var trimmed = String(name || "").trim();
     if (!trimmed) return null;
     var candidates = [];
+    var seen = {};
+
+    function addCandidate(a) {
+      if (!a || !a.id || seen[a.id]) return;
+      seen[a.id] = true;
+      var cname = String(a.name || "").trim();
+      if (!cname || isGeniusMetaAccount(cname)) return;
+      candidates.push({
+        id: a.id,
+        name: cname,
+        verified: Boolean(a.is_verified),
+        score: scoreArtist(trimmed, cname, Boolean(a.is_verified))
+      });
+    }
 
     try {
-      var data = await apiGet("/search", { q: trimmed });
-      var hits = (data && data.response && data.response.hits) || [];
-      var seen = {};
-      hits.forEach(function (h) {
-        var r = h && h.result;
-        if (!r) return;
-        var list = [];
-        if (r.primary_artist) list.push(r.primary_artist);
-        if (Array.isArray(r.featured_artists)) {
-          r.featured_artists.forEach(function (fa) { list.push(fa); });
-        }
-        list.forEach(function (a) {
-          if (!a || !a.id || seen[a.id]) return;
-          seen[a.id] = true;
-          candidates.push({
-            id: a.id,
-            name: a.name || "",
-            verified: Boolean(a.is_verified),
-            score: scoreArtist(trimmed, a.name || "", Boolean(a.is_verified))
-          });
+      var s = await publicJsonGet(
+        "https://genius.com/api/search/multi?q=" + encodeURIComponent(trimmed)
+      );
+      var sections = (s && s.response && s.response.sections) || [];
+      sections.forEach(function (sec) {
+        (sec.hits || []).forEach(function (hit) {
+          if (sec.type === "artist" || (sec.type === "top_hit" && hit.type === "artist")) {
+            addCandidate(hit.result);
+          }
         });
       });
     } catch (_) {}
 
-    if (candidates.length === 0) {
-      try {
-        var s = await publicJsonGet(
-          "https://genius.com/api/search/multi?q=" + encodeURIComponent(trimmed)
-        );
-        var sections = (s && s.response && s.response.sections) || [];
-        sections.forEach(function (sec) {
-          var hits2 = sec.hits || [];
-          hits2.forEach(function (hit) {
-            if (sec.type === "artist" || (sec.type === "top_hit" && hit.type === "artist")) {
-              var r = hit.result;
-              if (r && r.id) {
-                candidates.push({
-                  id: r.id,
-                  name: r.name || "",
-                  verified: Boolean(r.is_verified),
-                  score: scoreArtist(trimmed, r.name || "", Boolean(r.is_verified))
-                });
-              }
-            }
-          });
-        });
-      } catch (_) {}
-    }
+    try {
+      var data = await apiGet("/search", { q: trimmed });
+      var hits = (data && data.response && data.response.hits) || [];
+      hits.forEach(function (h) {
+        var r = h && h.result;
+        if (!r) return;
+        if (r.primary_artist) addCandidate(r.primary_artist);
+        if (Array.isArray(r.featured_artists)) {
+          r.featured_artists.forEach(addCandidate);
+        }
+      });
+    } catch (_) {}
 
     if (candidates.length === 0) return null;
     candidates.sort(function (a, b) {
@@ -461,12 +473,63 @@
     return candidates[0].id;
   }
 
+  async function resolveAlbumId(title, artist) {
+    var q = ((artist || "") + " " + (title || "")).trim();
+    if (!q) return null;
+    var candidates = [];
+    try {
+      var sa = await publicJsonGet(
+        "https://genius.com/api/search/multi?q=" + encodeURIComponent(q)
+      );
+      var secs = (sa && sa.response && sa.response.sections) || [];
+      secs.forEach(function (sec) {
+        (sec.hits || []).forEach(function (hit) {
+          if (sec.type === "album" || (sec.type === "top_hit" && hit.type === "album")) {
+            var r = hit.result;
+            if (r && r.id) {
+              candidates.push({
+                id: r.id,
+                score: scoreMatch(
+                  title,
+                  artist,
+                  r.name || "",
+                  (r.artist && r.artist.name) || ""
+                )
+              });
+            }
+          }
+        });
+      });
+    } catch (_) {}
+
+    if (candidates.length > 0) {
+      candidates.sort(function (a, b) { return b.score - a.score; });
+      return candidates[0].id;
+    }
+
+    // Fallback: находим трек через авторизованный /search и берём его song.album.id
+    try {
+      var songs = await searchSongs(q);
+      if (songs.length > 0) {
+        var sd = await apiGet("/songs/" + songs[0].id, { text_format: "plain" });
+        var album = sd && sd.response && sd.response.song && sd.response.song.album;
+        if (album && album.id) return album.id;
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
   async function fetchLyricsHtml(url) {
     if (!url) return null;
     try {
       var res = await queuedFetch(url, {
         method: "GET",
-        headers: { Accept: "text/html,application/xhtml+xml" }
+        headers: {
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+          "User-Agent": BROWSER_UA
+        }
       });
       if (!res.ok) return null;
       return extractLyricsFromHtml(res.body);
@@ -695,7 +758,9 @@
       releaseDate: al.release_date_for_display || al.release_date || null,
       coverUrl: al.cover_art_url || null,
       url: al.url || "",
-      description: getPlainDescription(al.description_preview || al.description),
+      description:
+        getPlainDescription(al.description) ||
+        getPlainDescription(al.description_preview),
       songPageviews: al.song_pageviews || null,
       tracks: tracks
     };
@@ -820,6 +885,49 @@
         await genesis.ui.navigate({ view: "search", query: String(msg.query) });
       } else if (msg.type === "open_track_modal" && msg.data) {
         openModalFor(msg.data);
+      } else if (msg.type === "manual_search" && msg.query) {
+        try {
+          var hits = [];
+          try {
+            var sm = await publicJsonGet(
+              "https://genius.com/api/search/multi?q=" + encodeURIComponent(msg.query)
+            );
+            ((sm && sm.response && sm.response.sections) || []).forEach(function (sec) {
+              (sec.hits || []).forEach(function (h) {
+                var r = h && h.result;
+                if (!r || !r.id) return;
+                var kind = sec.type === "top_hit" ? h.type : sec.type;
+                if (kind === "song" || kind === "artist" || kind === "album") {
+                  hits.push({
+                    id: r.id,
+                    kind: kind === "song" ? "track" : kind,
+                    title: r.name || r.title || "",
+                    subtitle:
+                      kind === "artist"
+                        ? (r.iq ? r.iq + " IQ" : "")
+                        : (r.artist_names || (r.artist && r.artist.name) || (r.primary_artist && r.primary_artist.name) || ""),
+                    imageUrl:
+                      r.image_url ||
+                      r.cover_art_url ||
+                      r.song_art_image_thumbnail_url ||
+                      null
+                  });
+                }
+              });
+            });
+          } catch (_) {}
+          if (hits.length === 0 && accessToken) {
+            hits = (await searchSongs(msg.query)).map(function (s) {
+              return { id: s.id, kind: "track", title: s.title, subtitle: s.subtitle, imageUrl: s.imageUrl };
+            });
+          }
+          genesis.messaging.send({
+            type: "manual_search_results",
+            hits: hits.slice(0, 12)
+          });
+        } catch (_) {
+          genesis.messaging.send({ type: "manual_search_results", hits: [] });
+        }
       } else if (msg.type === "load_current_lyrics") {
         try {
           if (!accessToken) throw new Error("AUTH_REQUIRED");
@@ -867,29 +975,7 @@
             if (!aid) throw new Error("Исполнитель не найден на Genius");
             result = await fetchArtistDetails(aid);
           } else if (msg.kind === "album") {
-            var alid = msg.geniusId;
-            if (!alid) {
-              var sa = await publicJsonGet(
-                "https://genius.com/api/search/multi?q=" +
-                  encodeURIComponent(((msg.artist || "") + " " + (msg.title || "")).trim())
-              );
-              var secs = (sa && sa.response && sa.response.sections) || [];
-              for (var j = 0; j < secs.length; j++) {
-                var hits = secs[j].hits || [];
-                for (var k = 0; k < hits.length; k++) {
-                  if (
-                    secs[j].type === "album" ||
-                    (secs[j].type === "top_hit" && hits[k].type === "album")
-                  ) {
-                    if (hits[k].result && hits[k].result.id) {
-                      alid = hits[k].result.id;
-                      break;
-                    }
-                  }
-                }
-                if (alid) break;
-              }
-            }
+            var alid = msg.geniusId || (await resolveAlbumId(msg.title || "", msg.artist || ""));
             if (!alid) throw new Error("Альбом не найден на Genius");
             result = await fetchAlbumDetails(alid);
           } else {

@@ -12,6 +12,24 @@
       font-size: 13px;
       line-height: 1.5;
     }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: var(--border, rgba(255,255,255,0.18)); border-radius: 999px; }
+    .search-box {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .search-input {
+      flex: 1;
+      border: 1px solid var(--border, rgba(255,255,255,0.14));
+      background: var(--surface, rgba(255,255,255,0.06));
+      color: var(--fg, #f4f4f5);
+      border-radius: 10px;
+      padding: 6px 10px;
+      font-size: 12px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--accent, #f4f4f5); }
     .toolbar {
       display: flex;
       align-items: center;
@@ -194,14 +212,49 @@
         });
       }
 
+      function toolbarHtml(extraLeft) {
+        return '<div class="toolbar">' +
+          (extraLeft || '') +
+          '<button id="btn-find" class="btn">Найти вручную</button>' +
+          '<span class="spacer"></span>' +
+          '</div>' +
+          '<div id="search-area" style="display:none;"></div>';
+      }
+
+      function wireSearch(defaultQuery) {
+        var findBtn = document.getElementById("btn-find");
+        var area = document.getElementById("search-area");
+        if (!findBtn || !area) return;
+        findBtn.onclick = function () {
+          if (area.style.display === "block") {
+            area.style.display = "none";
+            return;
+          }
+          area.style.display = "block";
+          area.innerHTML =
+            '<form id="search-form" class="search-box">' +
+            '<input id="search-inp" class="search-input" value="' + esc(defaultQuery || "") + '" placeholder="Поиск на Genius..." />' +
+            '<button class="btn btn-primary" type="submit">Найти</button>' +
+            '</form><div id="search-results"></div>';
+          document.getElementById("search-form").onsubmit = function (e) {
+            e.preventDefault();
+            var q = document.getElementById("search-inp").value.trim();
+            if (!q) return;
+            document.getElementById("search-results").innerHTML = '<div class="muted" style="font-size:12px;padding:6px 0;">Ищем...</div>';
+            send({ type: "manual_search", query: q });
+          };
+        };
+      }
+
       function renderArtist(a) {
         var html = '<div class="toolbar">' +
-          '<button id="btn-logout" class="btn">Отвязать аккаунт</button>' +
+          '<button id="btn-find" class="btn">Найти вручную</button>' +
+          '<button id="btn-logout" class="btn">Выйти</button>' +
           '<span class="spacer"></span>' +
           (a.url ? '<button id="btn-open" class="btn btn-primary">Открыть на Genius ↗</button>' : '') +
-          '</div>';
+          '</div><div id="search-area" style="display:none;"></div>';
         html += '<div class="hero">' +
-          (a.imageUrl ? '<img class="cover round" src="' + esc(a.imageUrl) + '" alt="" />' : '') +
+          (a.imageUrl ? '<img class="cover round" src="' + esc(a.imageUrl) + '" alt="" onerror="this.style.display=\'none\'" />' : '') +
           '<div>' +
           '<div class="title">' + esc(a.name) + (a.isVerified ? ' ✓' : '') + '</div>' +
           (a.alternateNames && a.alternateNames.length ? '<div class="sub">AKA: ' + esc(a.alternateNames.join(", ")) + '</div>' : '') +
@@ -234,15 +287,17 @@
           };
         });
         bindYmButtons();
+        wireSearch(a.name);
       }
 
       function renderAlbum(al) {
         var html = '<div class="toolbar">' +
+          '<button id="btn-find" class="btn">Найти вручную</button>' +
           '<span class="spacer"></span>' +
           (al.url ? '<button id="btn-open" class="btn btn-primary">Открыть на Genius ↗</button>' : '') +
-          '</div>';
+          '</div><div id="search-area" style="display:none;"></div>';
         html += '<div class="hero">' +
-          (al.coverUrl ? '<img class="cover" src="' + esc(al.coverUrl) + '" alt="" />' : '') +
+          (al.coverUrl ? '<img class="cover" src="' + esc(al.coverUrl) + '" alt="" onerror="this.style.display=\'none\'" />' : '') +
           '<div>' +
           '<div class="title">' + esc(al.name) + '</div>' +
           '<div class="sub"><span id="btn-artist" class="link">' + esc(al.artist) + '</span></div>' +
@@ -275,6 +330,7 @@
           };
         });
         bindYmButtons();
+        wireSearch((al.artist + " " + al.name).trim());
       }
 
       function renderTrack(s) {
@@ -295,7 +351,7 @@
         html += '</div>';
 
         html += '<div class="hero">' +
-          (s.coverUrl ? '<img class="cover" src="' + esc(s.coverUrl) + '" alt="" />' : '') +
+          (s.coverUrl ? '<img class="cover" src="' + esc(s.coverUrl) + '" alt="" onerror="this.style.display=\'none\'" />' : '') +
           '<div>' +
           '<div class="title">' + esc(s.title) + '</div>' +
           '<div class="sub"><span id="btn-artist" class="link">' + esc(s.artist) + '</span>' +
@@ -370,6 +426,36 @@
         if (msg.type === "auth_state") {
           if (msg.authenticated) load(meta);
           else renderAuth();
+        } else if (msg.type === "manual_search_results") {
+          var box = document.getElementById("search-results");
+          if (!box) return;
+          var hits = msg.hits || [];
+          if (!hits.length) {
+            box.innerHTML = '<div class="muted" style="font-size:12px;padding:6px 0;">Ничего не найдено</div>';
+            return;
+          }
+          var sh = '<div class="card" style="margin-top:6px;">';
+          hits.forEach(function (h, idx) {
+            sh += '<div class="list-item" data-pick="' + idx + '">' +
+              (h.imageUrl ? '<img src="' + esc(h.imageUrl) + '" onerror="this.style.display=\'none\'" style="width:32px;height:32px;border-radius:6px;object-fit:cover;flex-shrink:0;" />' : '') +
+              '<span class="item-main">' + esc(h.title) + ' <span class="muted" style="font-size:11px;">' + esc(h.subtitle || "") + '</span></span>' +
+              '<span class="pill" style="font-size:10px;">' + esc(h.kind) + '</span>' +
+              '</div>';
+          });
+          sh += '</div>';
+          box.innerHTML = sh;
+          box.querySelectorAll("[data-pick]").forEach(function (el) {
+            el.onclick = function () {
+              var h = hits[Number(el.getAttribute("data-pick"))];
+              load({
+                kind: h.kind,
+                name: h.title,
+                title: h.title,
+                artist: h.subtitle,
+                geniusId: h.id
+              });
+            };
+          });
         } else if (msg.type === "entity_error") {
           renderError(msg.error);
         } else if (msg.type === "entity_loaded") {
