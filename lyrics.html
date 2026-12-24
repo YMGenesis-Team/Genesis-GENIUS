@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: transparent;
+      color: var(--fg, #f4f4f5);
+      padding: 10px 12px 18px;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid var(--border, rgba(255,255,255,0.12));
+      background: var(--surface, rgba(255,255,255,0.06));
+      color: var(--fg, #f4f4f5);
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--surface-2, rgba(255,255,255,0.12)); }
+    .btn.active {
+      background: var(--accent, #f4f4f5);
+      color: var(--accent-fg, #0a0a0c);
+      border-color: transparent;
+    }
+    .spacer { flex: 1; }
+    .card {
+      border: 1px solid var(--border, rgba(255,255,255,0.1));
+      background: var(--surface, rgba(255,255,255,0.04));
+      border-radius: 12px;
+      padding: 14px;
+      margin-top: 10px;
+    }
+    .center { text-align: center; padding: 30px 14px; }
+    .muted { color: var(--muted, rgba(255,255,255,0.6)); }
+    .line {
+      padding: 2px 6px;
+      border-radius: 7px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .line.empty { height: 8px; }
+    .line.annotated {
+      background: var(--surface, rgba(255,255,255,0.06));
+      border: 1px solid var(--border, rgba(255,255,255,0.1));
+      margin: 2px 0;
+      cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+    .line.annotated:hover { background: var(--surface-2, rgba(255,255,255,0.12)); }
+    .badge {
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--surface-2, rgba(255,255,255,0.1));
+      color: var(--accent, #f4f4f5);
+      margin-top: 2px;
+    }
+    .ann-box {
+      margin: 4px 0 8px 6px;
+      padding: 10px 12px;
+      border-left: 2px solid var(--accent, #f4f4f5);
+      background: var(--surface, rgba(255,255,255,0.05));
+      border-radius: 0 10px 10px 0;
+      font-size: 12px;
+    }
+    .ann-meta {
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--muted, rgba(255,255,255,0.6));
+    }
+    .link { color: var(--accent, #f4f4f5); cursor: pointer; background: none; border: none; font-size: 11px; font-weight: 600; }
+    .rel-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      font-size: 12px;
+    }
+    .rel-row:hover { background: var(--surface-2, rgba(255,255,255,0.08)); }
+    .label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted, rgba(255,255,255,0.55));
+      margin-bottom: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    /* global genesis */
+    (function () {
+      var root = document.getElementById("root");
+      var meta = (window.__GENESIS_META__ && window.__GENESIS_META__.data) || {};
+      var currentTrack = meta.track || null;
+      var songData = null;
+      var langMode = "ru";
+      var expandedIdx = -1;
+      var reqId = 0;
+
+      function esc(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function norm(s) {
+        return String(s || "")
+          .toLowerCase()
+          .replace(/\[[^\]]*\]/g, " ")
+          .replace(/[^a-zа-яё0-9\s]+/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      }
+
+      function mapAnnotations(lines, annotations) {
+        var map = {};
+        if (!lines.length || !annotations.length) return map;
+        var normLines = lines.map(norm);
+        annotations.forEach(function (ann) {
+          var frags = String(ann.fragment || "")
+            .split(/\r?\n/)
+            .map(norm)
+            .filter(function (f) { return f.length >= 3; });
+          for (var i = 0; i < normLines.length; i++) {
+            var ln = normLines[i];
+            if (ln.length < 3) continue;
+            var hit = frags.some(function (f) {
+              return ln === f || (f.length >= 6 && ln.indexOf(f) >= 0) || (ln.length >= 6 && f.indexOf(ln) >= 0);
+            });
+            if (hit) {
+              if (!map[i]) map[i] = [];
+              if (!map[i].some(function (x) { return x.id === ann.id; })) map[i].push(ann);
+            }
+          }
+        });
+        return map;
+      }
+
+      function send(msg) {
+        genesis.messaging.broadcast(msg);
+      }
+
+      function renderAuth() {
+        root.innerHTML =
+          '<div class="center card">' +
+          '<div style="font-weight:700;font-size:15px;margin-bottom:6px;">Войдите через Genius</div>' +
+          '<p class="muted" style="margin-bottom:14px;">Чтобы загружать тексты и аннотации с Genius, подтвердите привязку аккаунта.</p>' +
+          '<button id="btn-login" class="btn active">Войти через Genius</button>' +
+          '</div>';
+        document.getElementById("btn-login").onclick = function () {
+          send({ type: "oauth_start" });
+        };
+      }
+
+      function renderLoading() {
+        root.innerHTML = '<div class="center muted">Загружаем текст и аннотации с Genius...</div>';
+      }
+
+      function renderError(err) {
+        if (String(err).indexOf("AUTH_REQUIRED") >= 0) {
+          renderAuth();
+          return;
+        }
+        root.innerHTML =
+          '<div class="center card">' +
+          '<div style="font-weight:600;margin-bottom:4px;">' + esc(err) + '</div>' +
+          '<button id="btn-retry" class="btn" style="margin-top:10px;">Повторить</button>' +
+          '</div>';
+        document.getElementById("btn-retry").onclick = requestLyrics;
+      }
+
+      function relLabel(t) {
+        var dict = {
+          samples: "Сэмплы",
+          sampled_in: "Сэмплируется в",
+          interpolates: "Интерполяции",
+          interpolated_by: "Интерполируется в",
+          cover_of: "Кавер на",
+          covered_by: "Каверы",
+          remix_of: "Ремикс на",
+          remixed_by: "Ремиксы"
+        };
+        return dict[t] || t;
+      }
+
+      function renderSong() {
+        if (!songData) return;
+        var hasRu = Boolean(songData.ru && (songData.ru.lyrics || songData.ru.annotations.length));
+        var useRu = hasRu && langMode === "ru";
+        var text = (useRu && songData.ru.lyrics) ? songData.ru.lyrics : (songData.lyrics || "");
+        var anns = (useRu && songData.ru.annotations && songData.ru.annotations.length)
+          ? songData.ru.annotations
+          : (songData.annotations || []);
+        var lines = text ? text.split(/\r?\n/) : [];
+        var annMap = mapAnnotations(lines, anns);
+
+        var html = '<div class="bar">';
+        if (hasRu) {
+          html += '<button id="lang-ru" class="btn ' + (useRu ? 'active' : '') + '">RU</button>';
+          html += '<button id="lang-orig" class="btn ' + (!useRu ? 'active' : '') + '">Оригинал</button>';
+        }
+        html += '<button id="btn-about" class="btn">О треке</button>';
+        html += '<span class="spacer"></span>';
+        if (songData.url) {
+          html += '<button id="btn-open" class="btn">Genius ↗</button>';
+        }
+        html += '</div>';
+
+        if (!lines.length) {
+          html += '<div class="center muted card">Текст недоступен — откройте страницу трека на Genius.</div>';
+        } else {
+          lines.forEach(function (ln, idx) {
+            if (!ln.trim()) {
+              html += '<div class="line empty"></div>';
+              return;
+            }
+            var list = annMap[idx];
+            if (list && list.length) {
+              var verified = list.some(function (a) { return a.verified; });
+              html += '<div class="line annotated" data-idx="' + idx + '">' +
+                '<span style="flex:1">' + esc(ln) + '</span>' +
+                '<span class="badge">' + (verified ? '✓' : list.length) + '</span>' +
+                '</div>';
+              if (expandedIdx === idx) {
+                list.forEach(function (a) {
+                  html += '<div class="ann-box">' +
+                    '<div style="white-space:pre-wrap;">' + esc(a.body) + '</div>' +
+                    '<div class="ann-meta">' +
+                    '<span>' + (a.verified ? 'Проверено исполнителем · ' : '') + (a.votesTotal >= 0 ? '+' : '') + a.votesTotal + '</span>' +
+                    (a.url ? '<button class="link" data-url="' + esc(a.url) + '">Открыть ↗</button>' : '') +
+                    '</div></div>';
+                });
+              }
+            } else {
+              html += '<div class="line">' + esc(ln) + '</div>';
+            }
+          });
+        }
+
+        if (songData.relationships && songData.relationships.length) {
+          html += '<div class="card">';
+          songData.relationships.forEach(function (rel) {
+            if (!rel.songs || !rel.songs.length) return;
+            html += '<div style="margin-bottom:8px;"><div class="label">' + esc(relLabel(rel.type)) + '</div>';
+            rel.songs.slice(0, 6).forEach(function (rs) {
+              var q = ((rs.artist || "") + " " + (rs.title || "")).trim();
+              html += '<div class="rel-row">' +
+                '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(rs.title) + ' — <span class="muted">' + esc(rs.artist) + '</span></span>' +
+                '<button class="btn" data-ym="' + esc(q) + '">Найти в ЯМ</button>' +
+                '</div>';
+            });
+            html += '</div>';
+          });
+          html += '</div>';
+        }
+
+        root.innerHTML = html;
+
+        if (hasRu) {
+          document.getElementById("lang-ru").onclick = function () { langMode = "ru"; expandedIdx = -1; renderSong(); };
+          document.getElementById("lang-orig").onclick = function () { langMode = "orig"; expandedIdx = -1; renderSong(); };
+        }
+        document.getElementById("btn-about").onclick = function () {
+          send({
+            type: "open_track_modal",
+            data: {
+              kind: "track",
+              trackId: currentTrack ? currentTrack.id : undefined,
+              title: songData.title,
+              artist: songData.artist,
+              geniusId: songData.id
+            }
+          });
+        };
+        if (songData.url) {
+          document.getElementById("btn-open").onclick = function () {
+            send({ type: "open_url", url: songData.url });
+          };
+        }
+        root.querySelectorAll("[data-idx]").forEach(function (el) {
+          el.onclick = function () {
+            var i = Number(el.getAttribute("data-idx"));
+            expandedIdx = expandedIdx === i ? -1 : i;
+            renderSong();
+          };
+        });
+        root.querySelectorAll("[data-url]").forEach(function (el) {
+          el.onclick = function (e) {
+            e.stopPropagation();
+            send({ type: "open_url", url: el.getAttribute("data-url") });
+          };
+        });
+        root.querySelectorAll("[data-ym]").forEach(function (el) {
+          el.onclick = function () {
+            send({ type: "search_ym", query: el.getAttribute("data-ym") });
+          };
+        });
+      }
+
+      function requestLyrics() {
+        reqId++;
+        expandedIdx = -1;
+        renderLoading();
+        send({
+          type: "load_current_lyrics",
+          requestId: reqId,
+          track: currentTrack
+        });
+      }
+
+      genesis.events.on("message", function (msg) {
+        if (!msg) return;
+        if (msg.type === "auth_state") {
+          if (msg.authenticated) requestLyrics();
+          else renderAuth();
+        } else if (msg.type === "track_changed") {
+          currentTrack = msg.track || currentTrack;
+          if (msg.authenticated) requestLyrics();
+        } else if (msg.type === "lyrics_error") {
+          renderError(msg.error);
+        } else if (msg.type === "lyrics_loaded") {
+          songData = msg.data;
+          langMode = songData && songData.ru ? "ru" : "orig";
+          renderSong();
+        }
+      });
+
+      requestLyrics();
+    })();
+  </script>
+</body>
+</html>

@@ -17,7 +17,7 @@ jobs:
       - name: Package .gaddon
         run: |
           mkdir -p dist
-          zip -r dist/genius.gaddon manifest.json main.js modal.html icon.svg
+          zip -r dist/genius.gaddon manifest.json main.js modal.html lyrics.html icon.svg
           sha256sum dist/genius.gaddon | awk '{print $1}' > dist/genius.gaddon.sha256
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
