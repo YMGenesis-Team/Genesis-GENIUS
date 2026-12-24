@@ -321,7 +321,7 @@
         };
         await genesis.storage.set(STORAGE_USER_KEY, currentUser);
       }
-      genesis.messaging.broadcast({
+      genesis.messaging.send({
         type: "auth_state",
         authenticated: true,
         user: currentUser
@@ -657,7 +657,7 @@
   }
 
   function openModalFor(payload) {
-    genesis.ui.showModal({
+    genesis.ui.openModal({
       title: "Genius",
       file: "modal.html",
       width: 680,
@@ -682,7 +682,7 @@
       label: "Genius",
       icon: "icon.svg"
     });
-    genesis.ui.registerTrackContextMenuItem({
+    genesis.ui.registerContextMenuItem({
       id: "genius-track",
       label: "Genius",
       icon: "icon.svg"
@@ -694,24 +694,25 @@
       file: "lyrics.html"
     });
 
-    genesis.events.on("deepLink", function (payload) {
+    genesis.on("deepLink", function (payload) {
       void handleDeepLink(payload);
     });
 
-    genesis.events.on("player:trackChange", function (track) {
-      genesis.messaging.broadcast({
+    genesis.on("track:change", function (ev) {
+      var track = ev && ev.track ? ev.track : ev;
+      genesis.messaging.send({
         type: "track_changed",
         track: track || null,
         authenticated: Boolean(accessToken)
       });
     });
 
-    genesis.events.on("settings:action", function (ev) {
+    genesis.on("settings:action", function (ev) {
       if (ev && ev.key === "loginBtn") void startOAuth();
       if (ev && ev.key === "logoutBtn") void logout();
     });
 
-    genesis.events.on("ui:action", function (ev) {
+    genesis.on("ui:action", function (ev) {
       if (!ev) return;
       if (ev.kind === "artistContextMenu" && ev.item) {
         openModalFor({ kind: "artist", name: ev.item.name || "" });
@@ -721,7 +722,7 @@
           title: ev.item.title || "",
           artist: ev.item.artist || ""
         });
-      } else if (ev.kind === "trackContextMenu" && ev.track) {
+      } else if (ev.kind === "contextMenu" && ev.track) {
         openModalFor({
           kind: "track",
           trackId: ev.track.id,
@@ -743,14 +744,15 @@
       }
     });
 
-    genesis.events.on("view:message", async function (msg) {
+    genesis.on("message", async function (ev) {
+      var msg = ev && ev.payload;
       if (!msg || !msg.type) return;
 
       if (msg.type === "oauth_start") {
         await startOAuth();
       } else if (msg.type === "oauth_logout") {
         await logout();
-        genesis.messaging.broadcast({ type: "auth_state", authenticated: false, user: null });
+        genesis.messaging.send({ type: "auth_state", authenticated: false, user: null });
       } else if (msg.type === "open_url" && msg.url) {
         await genesis.system.openUrl(msg.url);
       } else if (msg.type === "search_ym" && msg.query) {
@@ -766,7 +768,7 @@
             tr = st && st.currentTrack;
           }
           if (!tr || !tr.id || tr.id === "idle") {
-            genesis.messaging.broadcast({
+            genesis.messaging.send({
               type: "lyrics_error",
               requestId: msg.requestId,
               error: "Сейчас ничего не играет"
@@ -782,14 +784,14 @@
           }
           var details = await fetchSongDetails(songId, true);
           await saveBinding(tr.id, details);
-          genesis.messaging.broadcast({
+          genesis.messaging.send({
             type: "lyrics_loaded",
             requestId: msg.requestId,
             trackId: tr.id,
             data: details
           });
         } catch (err) {
-          genesis.messaging.broadcast({
+          genesis.messaging.send({
             type: "lyrics_error",
             requestId: msg.requestId,
             error: String(err && err.message ? err.message : err)
@@ -835,14 +837,14 @@
             result = await fetchSongDetails(sid, false);
             if (msg.trackId) await saveBinding(msg.trackId, result);
           }
-          genesis.messaging.broadcast({
+          genesis.messaging.send({
             type: "entity_loaded",
             requestId: msg.requestId,
             kind: msg.kind,
             data: result
           });
         } catch (err) {
-          genesis.messaging.broadcast({
+          genesis.messaging.send({
             type: "entity_error",
             requestId: msg.requestId,
             error: String(err && err.message ? err.message : err)

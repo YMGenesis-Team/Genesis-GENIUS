@@ -104,7 +104,7 @@
     /* global genesis */
     (function () {
       var root = document.getElementById("root");
-      var meta = (window.__GENESIS_META__ && window.__GENESIS_META__.data) || {};
+      var meta = (genesis.meta && genesis.meta.data) || {};
       var reqId = 0;
       var lastSong = null;
       var songLang = "ru";
@@ -125,7 +125,7 @@
       }
 
       function send(msg) {
-        genesis.messaging.broadcast(msg);
+        genesis.messaging.send(msg);
       }
 
       function relLabel(t) {
@@ -364,7 +364,8 @@
         bindYmButtons();
       }
 
-      genesis.events.on("message", function (msg) {
+      genesis.on("message", function (ev) {
+        var msg = ev && ev.payload;
         if (!msg) return;
         if (msg.type === "auth_state") {
           if (msg.authenticated) load(meta);
