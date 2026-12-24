@@ -339,6 +339,7 @@
         });
       }
 
+      var trackTimer = null;
       genesis.on("message", function (ev) {
         var msg = ev && ev.payload;
         if (!msg) return;
@@ -347,10 +348,15 @@
           else renderAuth();
         } else if (msg.type === "track_changed") {
           currentTrack = msg.track || currentTrack;
-          if (msg.authenticated) requestLyrics();
+          if (msg.authenticated) {
+            if (trackTimer) clearTimeout(trackTimer);
+            trackTimer = setTimeout(requestLyrics, 250);
+          }
         } else if (msg.type === "lyrics_error") {
+          if (msg.requestId && msg.requestId !== reqId) return;
           renderError(msg.error);
         } else if (msg.type === "lyrics_loaded") {
+          if (msg.requestId && msg.requestId !== reqId) return;
           songData = msg.data;
           langMode = songData && songData.ru ? "ru" : "orig";
           renderSong();
