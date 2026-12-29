@@ -9,6 +9,7 @@ body:
       label: "Платформа"
       options:
         - "Windows"
+        - "Linux"
         - "Android"
     validations:
       required: true
