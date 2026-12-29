@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Проблемы с самим приложением Genesis"
+    url: "https://github.com/YMGenesis-Team/Genesis-App/issues/new/choose"
+    about: "Если проблема не в аддоне Genius, а в самом клиенте — откройте тикет в Genesis-App."

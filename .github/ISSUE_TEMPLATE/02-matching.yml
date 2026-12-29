@@ -1,0 +1,28 @@
+name: "Неверно находится трек или текст"
+description: "Открывается не та песня, ремикс, кавер или другой текст с Genius"
+title: "[Сопоставление] "
+labels: ["поиск треков", "на проверке"]
+body:
+  - type: input
+    id: ym_track
+    attributes:
+      label: "Трек в Яндекс Музыке"
+      placeholder: "Исполнитель — Название (альбом / год, если важно)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: wrong_result
+    attributes:
+      label: "Что открылось в Genius?"
+      placeholder: "Ссылка или название ошибочной страницы."
+    validations:
+      required: true
+
+  - type: input
+    id: correct_url
+    attributes:
+      label: "Правильная ссылка на genius.com"
+      placeholder: "https://genius.com/..."
+    validations:
+      required: true

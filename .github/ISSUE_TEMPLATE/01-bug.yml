@@ -1,0 +1,67 @@
+name: "Ошибка в аддоне Genius"
+description: "Не работает вход, тексты, аннотации, карточки или поиск"
+title: "[Баг] "
+labels: ["баг", "на проверке"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Платформа"
+      options:
+        - "Windows"
+        - "Android"
+    validations:
+      required: true
+
+  - type: input
+    id: genius_version
+    attributes:
+      label: "Версия аддона Genius"
+      placeholder: "Например: 1.0.5"
+    validations:
+      required: true
+
+  - type: input
+    id: genesis_version
+    attributes:
+      label: "Версия Genesis"
+      placeholder: "Например: 1.22.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "Категория"
+      options:
+        - "OAuth-авторизация"
+        - "Тексты песен"
+        - "Аннотации"
+        - "Карточка артиста / альбома / трека"
+        - "Поиск в Яндекс Музыке"
+        - "Другое"
+    validations:
+      required: true
+
+  - type: input
+    id: track_example
+    attributes:
+      label: "Пример трека (если применимо)"
+      placeholder: "Исполнитель — Название трека"
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Шаги воспроизведения и описание"
+      placeholder: |
+        1. Открыть ...
+        2. Нажать ...
+        3. Произошло ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: "Скриншот ошибки"
+      placeholder: "Перетащите скриншот сюда."

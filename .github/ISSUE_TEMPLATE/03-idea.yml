@@ -1,0 +1,20 @@
+name: "Предложить улучшение Genius"
+description: "Новая функция или удобство в интеграции с Genius"
+title: "[Идея] "
+labels: ["идея", "на проверке"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: "Суть идеи"
+      placeholder: "Что вы предлагаете добавить или улучшить?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: "Сценарий использования"
+      placeholder: "Когда и как вы будете этим пользоваться?"
+    validations:
+      required: true
